@@ -5,7 +5,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import androidx.room.Update
 import androidx.room.Upsert
 
 /** 屏幕时间读写。读四个方法是查询侧固定消费的签名；写方法只服务拉取与隐私删除。 */
@@ -102,8 +101,17 @@ interface ScreenTimeDao {
     @Insert
     suspend fun insertPlayback(row: PlaybackRow): Long
 
-    @Update
-    suspend fun updatePlayback(row: PlaybackRow)
+    /** 心跳推进：只对进行中行移动 lastSeenAt；行已被结束/删除时影响 0 行（正常终态，不重建、不写回区间）。 */
+    @Query("UPDATE playback_rows SET lastSeenAt = MAX(lastSeenAt, :at) WHERE sessionKey = :sessionKey AND untilAt IS NULL")
+    suspend fun touchOpenPlayback(sessionKey: String, at: Long)
+
+    /** 按会话键收尾进行中行（切歌/暂停）：定向条件更新，fromAt 与标题列不动。 */
+    @Query("UPDATE playback_rows SET untilAt = :at, lastSeenAt = MAX(lastSeenAt, :at) WHERE sessionKey = :sessionKey AND untilAt IS NULL")
+    suspend fun closeOpenPlayback(sessionKey: String, at: Long)
+
+    /** 无标题会话首次拿到标题时回填：仅当行仍未结束且标题列为空才生效。 */
+    @Query("UPDATE playback_rows SET title = :title, subtitle = :subtitle, lastSeenAt = MAX(lastSeenAt, :at) WHERE sessionKey = :sessionKey AND untilAt IS NULL AND title IS NULL")
+    suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long)
 
     @Query("SELECT * FROM playback_rows WHERE untilAt IS NULL")
     suspend fun openPlaybacks(): List<PlaybackRow>
@@ -139,10 +147,9 @@ interface ScreenTimeDao {
         truncatePlaybackRight(from, until)
     }
 
-    @Transaction
-    suspend fun closeOpenPlaybacksAtLastSeen() {
-        for (row in openPlaybacks()) updatePlayback(row.copy(untilAt = row.lastSeenAt))
-    }
+    /** 收尾全部进行中行到各自 lastSeenAt：单语句定向更新，无快照回写。 */
+    @Query("UPDATE playback_rows SET untilAt = lastSeenAt WHERE untilAt IS NULL")
+    suspend fun closeOpenPlaybacksAtLastSeen()
 
     @Transaction
     suspend fun closePlaybackDisconnectGaps(at: Long): Int {

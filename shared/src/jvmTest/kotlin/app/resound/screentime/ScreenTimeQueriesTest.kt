@@ -47,7 +47,25 @@ private class QDao : ScreenTimeDao {
         val id = if (row.id == 0L) nextPlaybackId++ else row.id
         playbacks += row.copy(id = id); return id
     }
-    override suspend fun updatePlayback(row: PlaybackRow) { playbacks.replaceAll { if (it.id == row.id) row else it } }
+    override suspend fun touchOpenPlayback(sessionKey: String, at: Long) {
+        playbacks.replaceAll {
+            if (it.sessionKey == sessionKey && it.untilAt == null) it.copy(lastSeenAt = maxOf(it.lastSeenAt, at)) else it
+        }
+    }
+    override suspend fun closeOpenPlayback(sessionKey: String, at: Long) {
+        playbacks.replaceAll {
+            if (it.sessionKey == sessionKey && it.untilAt == null) it.copy(untilAt = at, lastSeenAt = maxOf(it.lastSeenAt, at)) else it
+        }
+    }
+    override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long) {
+        playbacks.replaceAll {
+            if (it.sessionKey == sessionKey && it.untilAt == null && it.title == null)
+                it.copy(title = title, subtitle = subtitle, lastSeenAt = maxOf(it.lastSeenAt, at)) else it
+        }
+    }
+    override suspend fun closeOpenPlaybacksAtLastSeen() {
+        playbacks.replaceAll { if (it.untilAt == null) it.copy(untilAt = it.lastSeenAt) else it }
+    }
     override suspend fun openPlaybacks() = playbacks.filter { it.untilAt == null }
     override suspend fun closeOpenPlaybacksBefore(enabledAt: Long) {
         playbacks.replaceAll {
@@ -106,7 +124,10 @@ private class StrictDao : ScreenTimeDao {
     override suspend fun lastEventAt(): Long? = die()
     override suspend fun openPlayback(sessionKey: String): PlaybackRow? = die()
     override suspend fun insertPlayback(row: PlaybackRow): Long = die()
-    override suspend fun updatePlayback(row: PlaybackRow) = die()
+    override suspend fun touchOpenPlayback(sessionKey: String, at: Long) = die()
+    override suspend fun closeOpenPlayback(sessionKey: String, at: Long) = die()
+    override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long) = die()
+    override suspend fun closeOpenPlaybacksAtLastSeen() = die()
     override suspend fun openPlaybacks(): List<PlaybackRow> = die()
     override suspend fun closeOpenPlaybacksBefore(enabledAt: Long) = die()
     override suspend fun playbacksOverlapping(from: Long, until: Long): List<PlaybackRow> = die()

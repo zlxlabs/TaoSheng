@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
  * 媒体会话变化的落库实现。四个方法共用一把 Mutex；「记录播放标题」关闭时全部直接返回、不写库。
  * 断开缺口的 code 为 [GapCode.LISTENER_DISCONNECTED]（listener_disconnected）。
  * 落库失败 fail fast 上抛，由平台采集入口接入 FailureNotes（只记固定位置与异常类型，不记标题和包名）。
+ * 对已有行只做定向条件更新，不用内存快照整行写回：隐私删除提交后，定向更新影响 0 行即视为该段已结束/删除，不重建。
  */
 class PlaybackRecorder(
     private val dao: ScreenTimeDao,
@@ -21,20 +22,20 @@ class PlaybackRecorder(
             dao.closeOpenPlaybacksBefore(settings.enabledAt)
             val cleanTitle = blankToNull(title)
             val cleanSubtitle = blankToNull(subtitle)
-            val open = dao.openPlayback(sessionKey)
             if (!playing) {
-                if (open != null) dao.updatePlayback(open.copy(untilAt = at, lastSeenAt = maxOf(open.lastSeenAt, at)))
+                dao.closeOpenPlayback(sessionKey, at)
                 return@withLock
             }
+            val open = dao.openPlayback(sessionKey)
             when {
                 open == null -> openRow(sessionKey, pkg, cleanTitle, cleanSubtitle, at)
                 open.title != null && cleanTitle != null && open.title != cleanTitle -> {
-                    dao.updatePlayback(open.copy(untilAt = at, lastSeenAt = maxOf(open.lastSeenAt, at)))
+                    dao.closeOpenPlayback(sessionKey, at)
                     openRow(sessionKey, pkg, cleanTitle, cleanSubtitle, at)
                 }
                 open.title == null && cleanTitle != null ->
-                    dao.updatePlayback(open.copy(title = cleanTitle, subtitle = cleanSubtitle, lastSeenAt = maxOf(open.lastSeenAt, at)))
-                else -> dao.updatePlayback(open.copy(lastSeenAt = maxOf(open.lastSeenAt, at)))
+                    dao.fillOpenPlaybackTitle(sessionKey, cleanTitle, cleanSubtitle, at)
+                else -> dao.touchOpenPlayback(sessionKey, at)
             }
         }
     }
@@ -43,8 +44,8 @@ class PlaybackRecorder(
         gate.withLock {
             if (!settings.enabled.value) return@withLock
             dao.closeOpenPlaybacksBefore(settings.enabledAt)
-            val open = dao.openPlayback(sessionKey) ?: return@withLock
-            dao.updatePlayback(open.copy(lastSeenAt = maxOf(open.lastSeenAt, at)))
+            if (dao.openPlayback(sessionKey) == null) return@withLock
+            dao.touchOpenPlayback(sessionKey, at)
         }
     }
 
