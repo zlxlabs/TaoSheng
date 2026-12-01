@@ -225,16 +225,18 @@ class PlaybackForgottenRangeMigrationTest {
             .setDriver(androidx.sqlite.driver.AndroidSQLiteDriver()).allowMainThreadQueries()
             .addMigrations(*CaptureDatabase.MIGRATIONS).build()
         try {
-            open().use { db ->
-                assertEquals(CaptureDatabase.VERSION, db.testSql.version)
-                val row = db.screenTime().openPlayback("old")
+            val migrated = open()
+            try {
+                assertEquals(CaptureDatabase.VERSION, migrated.testSql.version)
+                val row = migrated.screenTime().openPlayback("old")
                 assertEquals(17L, row?.id)
                 assertEquals(85L, row?.lastSeenAt)
                 assertEquals("节目", row?.title)
-                db.screenTime().forgetPlayback(80, 100)
-            }
-            open().use { db ->
-                val dao = db.screenTime()
+                migrated.screenTime().forgetPlayback(80, 100)
+            } finally { migrated.close() }
+            val reopened = open()
+            try {
+                val dao = reopened.screenTime()
                 val row = PlaybackRow(sessionKey = "k", pkg = "a", name = "app", title = "迟到节目", subtitle = null,
                     fromAt = 90, untilAt = null, lastSeenAt = 90)
                 dao.insertPlayback(row)
@@ -242,7 +244,7 @@ class PlaybackForgottenRangeMigrationTest {
                 val queries = PlaybackQueries(dao)
                 assertTrue(queries.overlapping(80, 100).isEmpty())
                 assertEquals(80L, queries.overlapping(0, 80).single().until)
-            }
+            } finally { reopened.close() }
         } finally { context.deleteDatabase(name) }
     }
 }
