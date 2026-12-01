@@ -74,3 +74,5 @@
 - 合并前须绿：合并闸只要求 `gate / primary`，`Android 检查` 红不挡合并——合并前人工核对 Android/iOS 两个工作流在同一 head 上均为 SUCCESS。
 - 复刻与上游的 build 文件（`settings.gradle.kts`、`shared/`、`app/`、`devices/`、`tools/`）保持零分歧，避免两岸漂移。
 - 同步上游：把上游 `main` 合进本仓 `main`（合并提交，不 rebase）；复刻专属差异只有上面这些 gate 附属文件、`gradle.properties` 的内存设置、本节，以及删掉的 `.github/workflows/cla.yml`（上游的 CLA 机器人，复刻不需要）。本仓自己的任务卡文档放 `docs/任务卡/屏幕时间/` 等子目录，避免与上游卡号重名。
+
+risk-tier: internal
