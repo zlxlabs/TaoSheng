@@ -43,10 +43,12 @@ private class QDao : ScreenTimeDao {
     override suspend fun deleteEvents(from: Long, until: Long) { rows.removeAll { it.at >= from && it.at < until } }
     override suspend fun lastEventAt() = rows.maxOfOrNull { it.at }
     override suspend fun openPlayback(sessionKey: String) = playbacks.firstOrNull { it.sessionKey == sessionKey && it.untilAt == null }
-    override suspend fun insertPlayback(row: PlaybackRow): Long {
+    override suspend fun insertPlaybackRow(row: PlaybackRow): Long {
         val id = if (row.id == 0L) nextPlaybackId++ else row.id
         playbacks += row.copy(id = id); return id
     }
+    override suspend fun crossesForgottenPlayback(start: Long, at: Long) = false
+    override suspend fun rememberForgottenPlayback(range: PlaybackForgottenRange) {}
     override suspend fun touchOpenPlayback(sessionKey: String, at: Long) {
         playbacks.replaceAll {
             if (it.sessionKey == sessionKey && it.untilAt == null) it.copy(lastSeenAt = maxOf(it.lastSeenAt, at)) else it
@@ -123,7 +125,9 @@ private class StrictDao : ScreenTimeDao {
     override suspend fun deleteEvents(from: Long, until: Long) = die()
     override suspend fun lastEventAt(): Long? = die()
     override suspend fun openPlayback(sessionKey: String): PlaybackRow? = die()
-    override suspend fun insertPlayback(row: PlaybackRow): Long = die()
+    override suspend fun insertPlaybackRow(row: PlaybackRow): Long = die()
+    override suspend fun crossesForgottenPlayback(start: Long, at: Long): Boolean = die()
+    override suspend fun rememberForgottenPlayback(range: PlaybackForgottenRange) = die()
     override suspend fun touchOpenPlayback(sessionKey: String, at: Long) = die()
     override suspend fun closeOpenPlayback(sessionKey: String, at: Long) = die()
     override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long) = die()

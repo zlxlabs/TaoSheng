@@ -42,7 +42,9 @@ private class FakeDao : ScreenTimeDao {
     override suspend fun deleteEvents(from: Long, until: Long) { rows.removeAll { it.at >= from && it.at < until } }
     override suspend fun lastEventAt() = rows.maxOfOrNull { it.at }
     override suspend fun openPlayback(sessionKey: String): PlaybackRow? = null
-    override suspend fun insertPlayback(row: PlaybackRow) = 0L
+    override suspend fun insertPlaybackRow(row: PlaybackRow) = 0L
+    override suspend fun crossesForgottenPlayback(start: Long, at: Long) = false
+    override suspend fun rememberForgottenPlayback(range: PlaybackForgottenRange) {}
     override suspend fun touchOpenPlayback(sessionKey: String, at: Long) {}
     override suspend fun closeOpenPlayback(sessionKey: String, at: Long) {}
     override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long) {}

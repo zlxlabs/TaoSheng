@@ -1,11 +1,21 @@
 package app.resound.screentime
 
 import androidx.room.Dao
+import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+
+@Entity(tableName = "playback_forgotten_ranges", primaryKeys = ["fromAt", "untilAt"])
+data class PlaybackForgottenRange(val fromAt: Long, val untilAt: Long)
+
+// 带时间点的写入不能跨过遗忘区间；这也覆盖删除后才补到的、起点在区间左侧的行。
+private const val CROSSES_FORGOTTEN = "EXISTS (SELECT 1 FROM playback_forgotten_ranges r WHERE r.fromAt <= :at AND r.untilAt > playback_rows.fromAt)"
+private const val ADVANCE_LAST_SEEN = "CASE WHEN $CROSSES_FORGOTTEN THEN lastSeenAt ELSE MAX(lastSeenAt, :at) END"
+private const val SEAL_IF_FORGOTTEN = "CASE WHEN $CROSSES_FORGOTTEN THEN lastSeenAt ELSE NULL END"
+private const val OPEN_PLAYBACK_AT = "sessionKey = :sessionKey AND untilAt IS NULL AND fromAt <= :at"
 
 /** 屏幕时间读写。读四个方法是查询侧固定消费的签名；写方法只服务拉取与隐私删除。 */
 @Dao
@@ -99,18 +109,26 @@ interface ScreenTimeDao {
     suspend fun openPlayback(sessionKey: String): PlaybackRow?
 
     @Insert
-    suspend fun insertPlayback(row: PlaybackRow): Long
+    suspend fun insertPlaybackRow(row: PlaybackRow): Long
 
-    /** 心跳推进：只对进行中行移动 lastSeenAt；行已被结束/删除时影响 0 行（正常终态，不重建、不写回区间）。 */
-    @Query("UPDATE playback_rows SET lastSeenAt = MAX(lastSeenAt, :at) WHERE sessionKey = :sessionKey AND untilAt IS NULL")
+    @Query("SELECT EXISTS (SELECT 1 FROM playback_forgotten_ranges WHERE fromAt <= :at AND untilAt > :start)")
+    suspend fun crossesForgottenPlayback(start: Long, at: Long): Boolean
+
+    /** 延迟入库的开行与范围检查共用写事务。起点在遗忘区间内时不保存元数据。 */
+    @Transaction
+    suspend fun insertPlayback(row: PlaybackRow): Long =
+        if (crossesForgottenPlayback(row.fromAt, row.untilAt ?: row.lastSeenAt)) -1L else insertPlaybackRow(row)
+
+    /** 心跳推进：行已被结束/删除时不重建；若此样本跨入遗忘区间，在已知终点封口。 */
+    @Query("UPDATE playback_rows SET lastSeenAt = $ADVANCE_LAST_SEEN, untilAt = $SEAL_IF_FORGOTTEN WHERE $OPEN_PLAYBACK_AT")
     suspend fun touchOpenPlayback(sessionKey: String, at: Long)
 
     /** 按会话键收尾进行中行（切歌/暂停）：定向条件更新，fromAt 与标题列不动。 */
-    @Query("UPDATE playback_rows SET untilAt = :at, lastSeenAt = MAX(lastSeenAt, :at) WHERE sessionKey = :sessionKey AND untilAt IS NULL")
+    @Query("UPDATE playback_rows SET untilAt = CASE WHEN $CROSSES_FORGOTTEN THEN lastSeenAt ELSE :at END, lastSeenAt = $ADVANCE_LAST_SEEN WHERE $OPEN_PLAYBACK_AT")
     suspend fun closeOpenPlayback(sessionKey: String, at: Long)
 
-    /** 无标题会话首次拿到标题时回填：仅当行仍未结束且标题列为空才生效。 */
-    @Query("UPDATE playback_rows SET title = :title, subtitle = :subtitle, lastSeenAt = MAX(lastSeenAt, :at) WHERE sessionKey = :sessionKey AND untilAt IS NULL AND title IS NULL")
+    /** 仅为仍进行中且标题为空的行回填；触及遗忘区间只封口，不保存迟到的元数据。 */
+    @Query("UPDATE playback_rows SET title = CASE WHEN $CROSSES_FORGOTTEN THEN NULL ELSE :title END, subtitle = CASE WHEN $CROSSES_FORGOTTEN THEN subtitle ELSE :subtitle END, lastSeenAt = $ADVANCE_LAST_SEEN, untilAt = $SEAL_IF_FORGOTTEN WHERE $OPEN_PLAYBACK_AT AND title IS NULL")
     suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long)
 
     @Query("SELECT * FROM playback_rows WHERE untilAt IS NULL")
@@ -130,21 +148,26 @@ interface ScreenTimeDao {
     @Query("UPDATE screen_coverage_gaps SET untilAt = :untilAt WHERE id = :id")
     suspend fun closeGap(id: Long, untilAt: Long)
 
-    @Query("DELETE FROM playback_rows WHERE fromAt >= :from AND COALESCE(untilAt, lastSeenAt) <= :until")
+    @Query("DELETE FROM playback_rows WHERE fromAt >= :from AND fromAt < :until AND COALESCE(untilAt, lastSeenAt) <= :until")
     suspend fun deletePlaybackInside(from: Long, until: Long)
 
-    @Query("UPDATE playback_rows SET untilAt = :from, lastSeenAt = MIN(lastSeenAt, :from) WHERE fromAt < :from AND COALESCE(untilAt, lastSeenAt) > :from")
+    @Query("UPDATE playback_rows SET untilAt = MIN(COALESCE(untilAt, lastSeenAt), :from), lastSeenAt = MIN(lastSeenAt, :from) WHERE fromAt < :from AND (untilAt IS NULL OR untilAt > :from)")
     suspend fun truncatePlaybackLeft(from: Long)
 
     @Query("UPDATE playback_rows SET fromAt = :until WHERE fromAt >= :from AND fromAt < :until AND COALESCE(untilAt, lastSeenAt) > :until")
     suspend fun truncatePlaybackRight(from: Long, until: Long)
 
-    /** 隐私删除：[from, until) 内整行删除，跨左边界（含同时跨两侧）只留左半段，跨右边界把起点挪到 until。 */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun rememberForgottenPlayback(range: PlaybackForgottenRange)
+
+    /** 删已有行和登记迟到样本的屏障共用事务。全删时仅屏蔽实际删除时刻以前的样本。 */
     @Transaction
-    suspend fun forgetPlayback(from: Long, until: Long) {
+    suspend fun forgetPlayback(from: Long, until: Long, rememberUntil: Long = until) {
+        if (from >= until) return
         deletePlaybackInside(from, until)
         truncatePlaybackLeft(from)
         truncatePlaybackRight(from, until)
+        if (from < rememberUntil) rememberForgottenPlayback(PlaybackForgottenRange(from, rememberUntil))
     }
 
     /** 收尾全部进行中行到各自 lastSeenAt：单语句定向更新，无快照回写。 */

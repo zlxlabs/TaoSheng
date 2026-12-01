@@ -24,6 +24,7 @@ import app.resound.search.EventFts
 import app.resound.search.ItemFts
 import app.resound.search.LineFts
 import app.resound.search.SearchIndex
+import app.resound.screentime.PlaybackForgottenRange
 import app.resound.screentime.PlaybackRow
 import app.resound.screentime.ScreenAppNameRow
 import app.resound.screentime.ScreenCoverageGapRow
@@ -108,7 +109,7 @@ interface CaptureDao {
     AskConversationEntity::class, AskMessageEntity::class, ReviewEntity::class, LineFts::class, EventFts::class,
     ItemFts::class, EmbeddingEntity::class,
     PendingDigest::class, EnvSoundRow::class, SkillCardRow::class, SkillRunRow::class, LocationPoint::class, PlaceRow::class,
-    ScreenEventRow::class, ScreenAppNameRow::class, ScreenPullStateRow::class, ScreenCoverageGapRow::class, PlaybackRow::class],
+    ScreenEventRow::class, ScreenAppNameRow::class, ScreenPullStateRow::class, ScreenCoverageGapRow::class, PlaybackRow::class, PlaybackForgottenRange::class],
     version = CaptureDatabase.VERSION, exportSchema = true)
 @ConstructedBy(CaptureDatabaseConstructor::class)
 abstract class CaptureDatabase : RoomDatabase() {
@@ -138,7 +139,7 @@ abstract class CaptureDatabase : RoomDatabase() {
     abstract fun screenTime(): ScreenTimeDao
     companion object {
         /** 当前数据库版本；加迁移时同步改这里 */
-        const val VERSION = 38
+        const val VERSION = 39
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: androidx.sqlite.SQLiteConnection) {
@@ -418,11 +419,16 @@ abstract class CaptureDatabase : RoomDatabase() {
         val MIGRATION_37_38 = object : Migration(37, 38) {
             override fun migrate(db: androidx.sqlite.SQLiteConnection) = app.resound.marks.MarkSchema.create(db)
         }
+        val MIGRATION_38_39 = object : Migration(38, 39) {
+            override fun migrate(db: androidx.sqlite.SQLiteConnection) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `playback_forgotten_ranges` (`fromAt` INTEGER NOT NULL, `untilAt` INTEGER NOT NULL, PRIMARY KEY(`fromAt`, `untilAt`))")
+            }
+        }
         val MIGRATIONS get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
             MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
             MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36,
-            MIGRATION_36_37, MIGRATION_37_38)
+            MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39)
     }
 }
 

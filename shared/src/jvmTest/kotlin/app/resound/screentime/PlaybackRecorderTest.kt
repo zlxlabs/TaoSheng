@@ -39,10 +39,12 @@ private class RecDao : ScreenTimeDao {
     override suspend fun deleteEvents(from: Long, until: Long) = die()
     override suspend fun lastEventAt() = die()
     override suspend fun openPlayback(sessionKey: String) = playbacks.firstOrNull { it.sessionKey == sessionKey && it.untilAt == null }
-    override suspend fun insertPlayback(row: PlaybackRow): Long {
+    override suspend fun insertPlaybackRow(row: PlaybackRow): Long {
         val id = if (row.id == 0L) nextPlaybackId++ else row.id
         playbacks += row.copy(id = id); return id
     }
+    override suspend fun crossesForgottenPlayback(start: Long, at: Long) = false
+    override suspend fun rememberForgottenPlayback(range: PlaybackForgottenRange) = die()
     override suspend fun touchOpenPlayback(sessionKey: String, at: Long) {
         playbacks.replaceAll {
             if (it.sessionKey == sessionKey && it.untilAt == null) it.copy(lastSeenAt = maxOf(it.lastSeenAt, at)) else it

@@ -3,9 +3,12 @@ package app.resound.screentime
 import android.app.Application
 import androidx.room.Room
 import app.resound.data.CaptureDatabase
+import app.resound.data.testSql
+import app.resound.privacy.RoomPrivacyActions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -16,6 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
+import java.io.File
 
 /** 在 recorder 读取快照后挂起，等隐私删除事务提交再放行：固定交错顺序（不靠 sleep）复现「读快照 → 删除提交 → 继续写」窗口。 */
 private class PrivacyRaceDao(private val real: ScreenTimeDao) : ScreenTimeDao by real {
@@ -30,7 +35,7 @@ private class PrivacyRaceDao(private val real: ScreenTimeDao) : ScreenTimeDao by
     }
 }
 
-/** 播放心跳/切歌与隐私删除交错：已删除区间不得被整行写回复活（issue #17）。 */
+/** 播放心跳/切歌与隐私删除交错：已遗忘区间不得被迟到的写入恢复（issue #17）。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], manifest = Config.NONE, application = Application::class)
 class PlaybackPrivacyRaceTest {
@@ -100,5 +105,144 @@ class PlaybackPrivacyRaceTest {
         val new = rows.first { it.title == "新节目" }
         assertEquals(t0 + 30_000, new.fromAt)
         assertNull(new.untilAt)
+    }
+
+    @Test
+    fun heartbeatCannotExtendAnOpenRowEndingAtTheForgetStart() = runBlocking {
+        val dao = db.screenTime()
+        dao.insertPlayback(openRow("原节目", fromAt = 0, lastSeenAt = 80))
+        val gate = PrivacyRaceDao(dao)
+        val recorder = PlaybackRecorder(gate, settings(), { emptyMap() })
+        val heartbeat = async { recorder.heartbeat("k", 125) }
+        gate.snapshotRead.await()
+        RoomPrivacyActions(db, now = { 100 }).deleteRange(80, 100)
+        val sealedAt = dao.playbacksOverlapping(0, 80).single().untilAt
+        gate.privacyCommitted.complete(Unit)
+        heartbeat.await()
+        val queries = PlaybackQueries(dao)
+        assertTrue(queries.overlapping(80, 100).isEmpty())
+        recorder.disconnected(130)
+        assertTrue(queries.overlapping(80, 100).isEmpty())
+        assertEquals(80L, queries.overlapping(0, 80).single().until)
+        assertEquals(80L, sealedAt)
+        assertEquals(80L, dao.playbacksOverlapping(0, 80).single().untilAt)
+    }
+
+    @Test
+    fun titleChangeSampledInsideForgottenRangeCannotOpenAfterReadingOldRow() = runBlocking {
+        val dao = db.screenTime()
+        dao.insertPlayback(openRow("旧节目", fromAt = 0, lastSeenAt = 85))
+        val gate = PrivacyRaceDao(dao)
+        val delayed = PlaybackRecorder(gate, settings(), { emptyMap() })
+        val change = async { delayed.changed("k", "a", "被遗忘的节目", null, true, 90) }
+        gate.snapshotRead.await()
+        RoomPrivacyActions(db, now = { 100 }).deleteRange(80, 100)
+        gate.privacyCommitted.complete(Unit)
+        change.await()
+        val recorder = PlaybackRecorder(dao, settings(), { emptyMap() })
+        recorder.heartbeat("k", 125)
+        val queries = PlaybackQueries(dao)
+        assertTrue(queries.overlapping(80, 100).isEmpty())
+        assertNull(dao.openPlayback("k"))
+        assertEquals("旧节目", queries.overlapping(0, 80).single().title)
+        recorder.changed("k", "a", "边界节目", null, true, 100)
+        recorder.changed("k", "a", "新节目", null, true, 105)
+        recorder.heartbeat("k", 125)
+        assertEquals(listOf(100L to 105L, 105L to 125L), queries.overlapping(80, 126).map { it.from to it.until })
+    }
+
+    @Test
+    fun playingCallbackCannotOpenWhenForgetCommittedBeforeReading() = runBlocking {
+        val dao = db.screenTime()
+        RoomPrivacyActions(db, now = { 100 }).deleteRange(80, 100)
+        val recorder = PlaybackRecorder(dao, settings(), { emptyMap() })
+        recorder.changed("k", "a", "左边界", null, true, 80)
+        recorder.changed("k", "a", "区间内", null, true, 90)
+        recorder.heartbeat("k", 125)
+        assertTrue(PlaybackQueries(dao).overlapping(80, 100).isEmpty())
+        assertNull(dao.openPlayback("k"))
+    }
+
+    @Test
+    fun delayedOpeningBeforeTheRangeCannotLaterCrossIt() = runBlocking {
+        val dao = db.screenTime()
+        dao.forgetPlayback(80, 100)
+        val recorder = PlaybackRecorder(dao, settings(), { emptyMap() })
+        recorder.changed("k", "a", "旧节目", null, true, 70)
+        recorder.heartbeat("k", 75)
+        recorder.heartbeat("k", 125)
+        val queries = PlaybackQueries(dao)
+        assertTrue(queries.overlapping(80, 100).isEmpty())
+        assertEquals(75L, queries.overlapping(70, 80).single().until)
+        assertNull(dao.openPlayback("k"))
+    }
+
+    @Test
+    fun deleteAllErasesRowsButOnlyBlocksSamplesBeforeItsClock() = runBlocking {
+        val dao = db.screenTime()
+        dao.insertPlayback(openRow("全删前在库的播放", fromAt = 110, lastSeenAt = 120))
+        RoomPrivacyActions(db, now = { 100 }).deleteAll()
+        val queries = PlaybackQueries(dao)
+        assertTrue(queries.overlapping(0, 150).isEmpty())
+        val recorder = PlaybackRecorder(dao, settings(), { emptyMap() })
+        recorder.changed("k", "a", "迟到节目", null, true, 90)
+        recorder.heartbeat("k", 110)
+        assertTrue(queries.overlapping(80, 100).isEmpty())
+        recorder.changed("k", "a", "全删后节目", null, true, 100)
+        recorder.heartbeat("k", 125)
+        val row = queries.overlapping(0, 150).single()
+        assertEquals("全删后节目", row.title)
+        assertEquals(100L to 125L, row.from to row.until)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], manifest = Config.NONE, application = Application::class)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class PlaybackForgottenRangeMigrationTest {
+    @Test
+    fun migrate38PreservesPlaybackAndPersistsTheForgetBarrierAcrossReopen() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "playback-forgotten-migration.db"
+        context.deleteDatabase(name)
+        val schema = JSONObject(File("../shared/schemas/app.resound.data.CaptureDatabase/38.json").readText())
+            .getJSONObject("database")
+        context.openOrCreateDatabase(name, 0, null).use { old ->
+            val entities = schema.getJSONArray("entities")
+            for (i in 0 until entities.length()) {
+                val entity = entities.getJSONObject(i)
+                fun sql(key: JSONObject) = key.getString("createSql").replace("\u0024{TABLE_NAME}", entity.getString("tableName"))
+                old.execSQL(sql(entity))
+                val indices = entity.optJSONArray("indices") ?: continue
+                for (j in 0 until indices.length()) old.execSQL(sql(indices.getJSONObject(j)))
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) old.execSQL(setup.getString(i))
+            old.execSQL("INSERT INTO playback_rows (id, sessionKey, pkg, name, title, fromAt, untilAt, lastSeenAt) VALUES (17, 'old', 'a', 'app', '节目', 0, NULL, 85)")
+            old.version = 38
+        }
+        fun open() = Room.databaseBuilder(context, CaptureDatabase::class.java, name)
+            .setDriver(androidx.sqlite.driver.AndroidSQLiteDriver()).allowMainThreadQueries()
+            .addMigrations(*CaptureDatabase.MIGRATIONS).build()
+        try {
+            open().use { db ->
+                assertEquals(CaptureDatabase.VERSION, db.testSql.version)
+                val row = db.screenTime().openPlayback("old")
+                assertEquals(17L, row?.id)
+                assertEquals(85L, row?.lastSeenAt)
+                assertEquals("节目", row?.title)
+                db.screenTime().forgetPlayback(80, 100)
+            }
+            open().use { db ->
+                val dao = db.screenTime()
+                val row = PlaybackRow(sessionKey = "k", pkg = "a", name = "app", title = "迟到节目", subtitle = null,
+                    fromAt = 90, untilAt = null, lastSeenAt = 90)
+                dao.insertPlayback(row)
+                dao.touchOpenPlayback("k", 125)
+                val queries = PlaybackQueries(dao)
+                assertTrue(queries.overlapping(80, 100).isEmpty())
+                assertEquals(80L, queries.overlapping(0, 80).single().until)
+            }
+        } finally { context.deleteDatabase(name) }
     }
 }
