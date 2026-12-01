@@ -111,21 +111,21 @@ class PlaybackPrivacyRaceTest {
     fun heartbeatCannotExtendAnOpenRowEndingAtTheForgetStart() = runBlocking {
         val dao = db.screenTime()
         dao.insertPlayback(openRow("原节目", fromAt = 0, lastSeenAt = 80))
+        dao.insertPlayback(openRow("上次心跳早于起点", fromAt = 0, lastSeenAt = 70).copy(sessionKey = "earlier"))
         val gate = PrivacyRaceDao(dao)
         val recorder = PlaybackRecorder(gate, settings(), { emptyMap() })
         val heartbeat = async { recorder.heartbeat("k", 125) }
         gate.snapshotRead.await()
         RoomPrivacyActions(db, now = { 100 }).deleteRange(80, 100)
-        val sealedAt = dao.playbacksOverlapping(0, 80).single().untilAt
+        val sealedAt = dao.playbacksOverlapping(0, 80).associate { it.sessionKey to it.untilAt }
         gate.privacyCommitted.complete(Unit)
         heartbeat.await()
         val queries = PlaybackQueries(dao)
         assertTrue(queries.overlapping(80, 100).isEmpty())
         recorder.disconnected(130)
         assertTrue(queries.overlapping(80, 100).isEmpty())
-        assertEquals(80L, queries.overlapping(0, 80).single().until)
-        assertEquals(80L, sealedAt)
-        assertEquals(80L, dao.playbacksOverlapping(0, 80).single().untilAt)
+        assertEquals(mapOf("原节目" to 80L, "上次心跳早于起点" to 70L), queries.overlapping(0, 80).associate { it.title to it.until })
+        assertEquals(mapOf("k" to 80L, "earlier" to 70L), sealedAt)
     }
 
     @Test
