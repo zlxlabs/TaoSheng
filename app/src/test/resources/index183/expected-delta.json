@@ -39,25 +39,25 @@
   ],
   "version": {
     "oldLine": "user_version=33",
-    "newLine": "user_version=38",
+    "newLine": "user_version=39",
     "occurrences": 1
   },
   "identity": {
     "table": "room_master_table",
     "columns": "columns=[\"id\",\"identity_hash\"]",
     "oldRow": "[{\"integer\":42},{\"text\":\"c8e25a89cb4bb9cf5903037158d9d8d3\"}]",
-    "newRow": "[{\"integer\":42},{\"text\":\"30bf4f9dfd3f241be95b43dd32783778\"}]",
+    "newRow": "[{\"integer\":42},{\"text\":\"2d24f7b679ad6613b25ba3b71c270c2d\"}]",
     "occurrences": 1
   },
   "oldIdentityHash": "c8e25a89cb4bb9cf5903037158d9d8d3",
-  "newIdentityHash": "30bf4f9dfd3f241be95b43dd32783778",
+  "newIdentityHash": "2d24f7b679ad6613b25ba3b71c270c2d",
   "oldSetupQueries": [
     "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
     "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c8e25a89cb4bb9cf5903037158d9d8d3')"
   ],
   "newSetupQueries": [
     "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-    "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '30bf4f9dfd3f241be95b43dd32783778')"
+    "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2d24f7b679ad6613b25ba3b71c270c2d')"
   ],
   "indices": [
     {
@@ -119,6 +119,11 @@
     {
       "name": "index_playback_rows_sessionKey",
       "row": "[\"index\",\"index_playback_rows_sessionKey\",\"playback_rows\",\"CREATE INDEX `index_playback_rows_sessionKey` ON `playback_rows` (`sessionKey`)\"]",
+      "occurrences": 1
+    },
+    {
+      "name": "sqlite_autoindex_playback_forgotten_ranges_1",
+      "row": "[\"index\",\"sqlite_autoindex_playback_forgotten_ranges_1\",\"playback_forgotten_ranges\",null]",
       "occurrences": 1
     },
     {
@@ -192,6 +197,18 @@
       "block": [
         "TABLE playback_rows",
         "columns=[\"id\",\"sessionKey\",\"pkg\",\"name\",\"title\",\"subtitle\",\"fromAt\",\"untilAt\",\"lastSeenAt\"]",
+        ""
+      ],
+      "occurrences": 1
+    },
+    {
+      "name": "playback_forgotten_ranges",
+      "masterRows": [
+        "[\"table\",\"playback_forgotten_ranges\",\"playback_forgotten_ranges\",\"CREATE TABLE `playback_forgotten_ranges` (`fromAt` INTEGER NOT NULL, `untilAt` INTEGER NOT NULL, PRIMARY KEY(`fromAt`, `untilAt`))\"]"
+      ],
+      "block": [
+        "TABLE playback_forgotten_ranges",
+        "columns=[\"fromAt\",\"untilAt\"]",
         ""
       ],
       "occurrences": 1
