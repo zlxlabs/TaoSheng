@@ -47,7 +47,7 @@ private class FakeDao : ScreenTimeDao {
     override suspend fun rememberForgottenPlayback(range: PlaybackForgottenRange) {}
     override suspend fun touchOpenPlayback(sessionKey: String, at: Long) {}
     override suspend fun closeOpenPlayback(sessionKey: String, at: Long) {}
-    override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long) {}
+    override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long) = 0
     override suspend fun closeOpenPlaybacksAtLastSeen() {}
     override suspend fun openPlaybacks() = emptyList<PlaybackRow>()
     override suspend fun closeOpenPlaybacksBefore(enabledAt: Long) {}

@@ -57,7 +57,7 @@ class PlaybackPrivacyRaceTest {
         readLong = { _, def -> def }, saveLong = { _, _ -> true }, now = { 0L },
     )
 
-    private fun openRow(title: String, fromAt: Long, lastSeenAt: Long) = PlaybackRow(
+    private fun openRow(title: String?, fromAt: Long, lastSeenAt: Long) = PlaybackRow(
         sessionKey = "k", pkg = "a", name = "a", title = title, subtitle = null,
         fromAt = fromAt, untilAt = null, lastSeenAt = lastSeenAt,
     )
@@ -149,6 +149,33 @@ class PlaybackPrivacyRaceTest {
         recorder.changed("k", "a", "新节目", null, true, 105)
         recorder.heartbeat("k", 125)
         assertEquals(listOf(100L to 105L, 105L to 125L), queries.overlapping(80, 126).map { it.from to it.until })
+    }
+
+    @Test
+    fun titleFillAfterPrivacySealReopensOnlyAtOrAfterTheRightBoundary() = runBlocking {
+        val dao = db.screenTime()
+        val delayedRecorders = listOf(90L, 100L, 105L).associateWith { at ->
+            dao.insertPlayback(openRow(null, fromAt = 0, lastSeenAt = 85).copy(sessionKey = at.toString()))
+            val gate = PrivacyRaceDao(dao)
+            gate to PlaybackRecorder(gate, settings(), { emptyMap() })
+        }
+        val changes = delayedRecorders.map { (at, pair) ->
+            async { pair.second.changed(at.toString(), "a", "新标题", null, true, at) }
+        }
+        for ((gate, _) in delayedRecorders.values) gate.snapshotRead.await()
+        RoomPrivacyActions(db, now = { 100 }).deleteRange(80, 100)
+        for ((gate, _) in delayedRecorders.values) gate.privacyCommitted.complete(Unit)
+        for (change in changes) change.await()
+        // 在心跳可能把违规写入封成零长度行之前，确认区间内样本没有成功开行。
+        assertNull(dao.openPlayback("90"))
+        for ((at, pair) in delayedRecorders) pair.second.heartbeat(at.toString(), 125)
+
+        val queries = PlaybackQueries(dao)
+        assertTrue(queries.overlapping(80, 100).isEmpty())
+        assertEquals(
+            listOf(Triple("新标题", 100L, 125L), Triple("新标题", 105L, 125L)),
+            queries.overlapping(100, 126).map { Triple(it.title, it.from, it.until) },
+        )
     }
 
     @Test

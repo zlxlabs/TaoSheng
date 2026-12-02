@@ -127,9 +127,9 @@ interface ScreenTimeDao {
     @Query("UPDATE playback_rows SET untilAt = CASE WHEN $CROSSES_FORGOTTEN THEN lastSeenAt ELSE :at END, lastSeenAt = $ADVANCE_LAST_SEEN WHERE $OPEN_PLAYBACK_AT")
     suspend fun closeOpenPlayback(sessionKey: String, at: Long)
 
-    /** 仅为仍进行中且标题为空的行回填；触及遗忘区间只封口，不保存迟到的元数据。 */
+    /** 仅为仍进行中且标题为空的行回填，返回受影响行数；触及遗忘区间只封口，不保存迟到的元数据。 */
     @Query("UPDATE playback_rows SET title = CASE WHEN $CROSSES_FORGOTTEN THEN NULL ELSE :title END, subtitle = CASE WHEN $CROSSES_FORGOTTEN THEN subtitle ELSE :subtitle END, lastSeenAt = $ADVANCE_LAST_SEEN, untilAt = $SEAL_IF_FORGOTTEN WHERE $OPEN_PLAYBACK_AT AND title IS NULL")
-    suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long)
+    suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long): Int
 
     @Query("SELECT * FROM playback_rows WHERE untilAt IS NULL")
     suspend fun openPlaybacks(): List<PlaybackRow>

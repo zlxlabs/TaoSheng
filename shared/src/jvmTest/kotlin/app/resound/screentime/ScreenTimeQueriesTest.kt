@@ -59,11 +59,15 @@ private class QDao : ScreenTimeDao {
             if (it.sessionKey == sessionKey && it.untilAt == null) it.copy(untilAt = at, lastSeenAt = maxOf(it.lastSeenAt, at)) else it
         }
     }
-    override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long) {
+    override suspend fun fillOpenPlaybackTitle(sessionKey: String, title: String, subtitle: String?, at: Long): Int {
+        var updated = 0
         playbacks.replaceAll {
-            if (it.sessionKey == sessionKey && it.untilAt == null && it.title == null)
-                it.copy(title = title, subtitle = subtitle, lastSeenAt = maxOf(it.lastSeenAt, at)) else it
+            if (it.sessionKey == sessionKey && it.untilAt == null && it.fromAt <= at && it.title == null) {
+                updated++
+                it.copy(title = title, subtitle = subtitle, lastSeenAt = maxOf(it.lastSeenAt, at))
+            } else it
         }
+        return updated
     }
     override suspend fun closeOpenPlaybacksAtLastSeen() {
         playbacks.replaceAll { if (it.untilAt == null) it.copy(untilAt = it.lastSeenAt) else it }

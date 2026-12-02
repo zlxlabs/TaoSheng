@@ -7,7 +7,8 @@ import kotlinx.coroutines.sync.withLock
  * 媒体会话变化的落库实现。四个方法共用一把 Mutex；「记录播放标题」关闭时全部直接返回、不写库。
  * 断开缺口的 code 为 [GapCode.LISTENER_DISCONNECTED]（listener_disconnected）。
  * 落库失败 fail fast 上抛，由平台采集入口接入 FailureNotes（只记固定位置与异常类型，不记标题和包名）。
- * 对已有行只做定向条件更新，不用内存快照整行写回：隐私删除提交后，定向更新影响 0 行即视为该段已结束/删除，不重建。
+ * 对已有行只做定向条件更新，不用内存快照重建已结束/删除的旧段。
+ * 补标题命中 0 行时，仅用当前播放样本走遗忘区间屏障尝试开新行。
  */
 class PlaybackRecorder(
     private val dao: ScreenTimeDao,
@@ -33,8 +34,11 @@ class PlaybackRecorder(
                     dao.closeOpenPlayback(sessionKey, at)
                     openRow(sessionKey, pkg, cleanTitle, cleanSubtitle, at)
                 }
-                open.title == null && cleanTitle != null ->
-                    dao.fillOpenPlaybackTitle(sessionKey, cleanTitle, cleanSubtitle, at)
+                open.title == null && cleanTitle != null -> {
+                    if (dao.fillOpenPlaybackTitle(sessionKey, cleanTitle, cleanSubtitle, at) == 0) {
+                        openRow(sessionKey, pkg, cleanTitle, cleanSubtitle, at)
+                    }
+                }
                 else -> dao.touchOpenPlayback(sessionKey, at)
             }
         }
