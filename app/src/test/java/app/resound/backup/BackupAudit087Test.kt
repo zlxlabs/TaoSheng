@@ -6,6 +6,7 @@ import android.app.Application
 import app.resound.data.CaptureDatabase
 import app.resound.data.SegmentEntity
 import app.resound.envsound.EnvSoundRow
+import app.resound.screentime.PlaybackRow
 import app.resound.transcribe.AndroidAsrSpeedSettings
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -41,15 +42,29 @@ class BackupAudit087Test {
             original.envSound().insert(EnvSoundRow(1, 1, 1001, "/synthetic-audit", "Keep", null,
                 "[]", "[]", "[]", false, false, restored = true, reportedWrong = true))
             assertTrue(original.envSound().get(1)!!.reportedWrong)
+            original.screenTime().forgetPlayback(80, 100)
             val snapshot = File(root, "snapshot.db")
             BackupArchive.snapshot(original, snapshot)
             val (version, rows) = DayVolumeRows.write(snapshot, File(root, "rows"))
+            val state = rows.getValue("state")
+            assertEquals("state.jsonl", state.name)
+            assertTrue("状态卷必须保存遗忘区间的两个端点",
+                """{"table":"playback_forgotten_ranges","values":{"fromAt":80,"untilAt":100}}""" in state.readLines())
             val target = File(root, "restored.db")
-            DayVolumeRows.rebuild(context, target, version, rows.getValue("state"), rows.filterKeys { it != "state" }.values.toList())
+            DayVolumeRows.rebuild(context, target, version, state, rows.filterKeys { it != "state" }.values.toList())
             val restored = CaptureDatabase.open(context, target.path)
             try {
                 assertNotNull(restored.transcribe().findSegment(1))
                 assertEquals(original.envSound().get(1), restored.envSound().get(1))
+                val playback = restored.screenTime()
+                val delayed = PlaybackRow(sessionKey = "delayed", pkg = "app.synthetic", name = "测试应用",
+                    title = "迟到节目", subtitle = null, fromAt = 90, untilAt = null, lastSeenAt = 90)
+                assertEquals(-1L, playback.insertPlayback(delayed))
+                assertNull(playback.openPlayback("delayed"))
+                playback.insertPlayback(delayed.copy(sessionKey = "boundary", fromAt = 100, lastSeenAt = 100))
+                playback.insertPlayback(delayed.copy(sessionKey = "later", fromAt = 105, lastSeenAt = 105))
+                assertEquals(100L, playback.openPlayback("boundary")?.fromAt)
+                assertEquals(105L, playback.openPlayback("later")?.fromAt)
             } finally { restored.close() }
         } finally { original.close(); root.deleteRecursively() }
     }

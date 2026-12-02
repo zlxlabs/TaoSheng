@@ -166,10 +166,11 @@ class RoomPrivacyActions(
                 // 无录音事件没有段区间，屏幕清理与打点一样走明确事件区间；有多段时仍只清各段，不把段与段之间一并删掉。
                 val screenRanges = ranges.ifEmpty { listOfNotNull(explicitRange) }
                 for ((from, until) in screenRanges) {
-                    db.screenTime().deleteEvents(from, until)
-                    db.screenTime().forgetPlayback(from, until)
-                    db.screenTime().deleteGaps(from, until)
                     val floorAt = if (until == Long.MAX_VALUE) now() else until
+                    val all = from == Long.MIN_VALUE && until == Long.MAX_VALUE
+                    db.screenTime().deleteEvents(from, until)
+                    db.screenTime().forgetPlayback(from, until, rememberUntil = if (all) floorAt else until)
+                    db.screenTime().deleteGaps(from, until)
                     val gapFrom = if (from == Long.MIN_VALUE) 0L else from
                     if (gapFrom < floorAt) {
                         db.screenTime().recordGap(
@@ -182,7 +183,7 @@ class RoomPrivacyActions(
                         )
                     }
                     db.screenTime().raiseFloor(SCREEN_SOURCE, floorAt)
-                    if (from == Long.MIN_VALUE && until == Long.MAX_VALUE) db.screenTime().deleteAllNames()
+                    if (all) db.screenTime().deleteAllNames()
                     else db.screenTime().deleteUnreferencedNames()
                 }
                 ForgetResult(deletedSegments, lines, deletedEvents, items)
