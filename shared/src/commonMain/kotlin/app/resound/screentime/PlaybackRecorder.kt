@@ -8,7 +8,8 @@ import kotlinx.coroutines.sync.withLock
  * 断开缺口的 code 为 [GapCode.LISTENER_DISCONNECTED]（listener_disconnected）。
  * 落库失败 fail fast 上抛，由平台采集入口接入 FailureNotes（只记固定位置与异常类型，不记标题和包名）。
  * 对已有行只做定向条件更新，不用内存快照重建已结束/删除的旧段。
- * 补标题命中 0 行时，仅用当前播放样本走遗忘区间屏障尝试开新行。
+ * 补标题命中 0 行时，仅当样本时刻不早于当前行起点才视为旧行已封口，走遗忘区间屏障尝试开新行；
+ * 时钟回拨（样本早于行起点）时条件更新落空但旧行仍开放，不得开出第二条进行中行。
  */
 class PlaybackRecorder(
     private val dao: ScreenTimeDao,
@@ -35,7 +36,7 @@ class PlaybackRecorder(
                     openRow(sessionKey, pkg, cleanTitle, cleanSubtitle, at)
                 }
                 open.title == null && cleanTitle != null -> {
-                    if (dao.fillOpenPlaybackTitle(sessionKey, cleanTitle, cleanSubtitle, at) == 0) {
+                    if (dao.fillOpenPlaybackTitle(sessionKey, cleanTitle, cleanSubtitle, at) == 0 && open.fromAt <= at) {
                         openRow(sessionKey, pkg, cleanTitle, cleanSubtitle, at)
                     }
                 }

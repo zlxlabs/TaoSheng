@@ -178,6 +178,20 @@ class PlaybackPrivacyRaceTest {
         )
     }
 
+    /** 时钟回拨：补标题回调早于当前行起点时，条件更新落空不得误判旧行已封口而开出第二条进行中行。 */
+    @Test
+    fun titleFillCallbackEarlierThanOpenRowStartDoesNotOpenASecondRow() = runBlocking {
+        val dao = db.screenTime()
+        val recorder = PlaybackRecorder(dao, settings(), { emptyMap() })
+        recorder.changed("k", "a", null, null, true, 100)
+        recorder.changed("k", "a", "Title", null, true, 90)
+        recorder.heartbeat("k", 125)
+        val rows = PlaybackQueries(dao).overlapping(80, 126)
+        assertEquals(listOf(100L to 125L), rows.map { it.from to it.until })
+        assertNull(rows.single().title)
+        assertEquals("k", dao.openPlayback("k")?.sessionKey)
+    }
+
     @Test
     fun playingCallbackCannotOpenWhenForgetCommittedBeforeReading() = runBlocking {
         val dao = db.screenTime()
