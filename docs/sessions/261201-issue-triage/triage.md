@@ -20,7 +20,7 @@
 
 | 卡 | 覆盖 | 文件 | 依赖 | 验收判据 |
 |---|---|---|---|---|
-| TS-1 播放侧定向更新（**在途**） | #17 | `shared/.../screentime/PlaybackRecorder.kt`、`ScreenTimeDao.kt`、交错测试 | 无 | 固定交错：心跳读 → 隐私删除提交 → 心跳写，删除区间仍查不到 |
+| TS-1 播放侧定向更新（**ready 待用户网页合并 PR #23 → `12a79f5a0381`，取代 #20/#21/#22；原生 Codex r7 PASS 0 P1 + 本地全量 Gradle 112 tasks 全绿 + `check_shared` 通过**；因 GitHub Actions 自 11-16 起未对本仓 PR 触发检查被 `merge_gate` 拦截，需用户网页合入并关闭 #17） | #17 | `shared/.../screentime/PlaybackRecorder.kt`、`ScreenTimeDao.kt`、`CaptureDatabase.kt`、`DayVolumeRows.kt`、交错与备份往返测试 | 无 | 遗忘区间持久化 + Room v39 迁移 + `global` 分卷备份 + 时钟回拨守卫，固定交错与恢复往返全绿 |
 | TS-2 Ask 先落库占位 | #18 | `shared/.../ask/AskStoreRepository.kt`（`AskContract.kt` 若需改签名先按仓约定交负责人确认） | 无 | 流式开始前提问已在库、消息 id 稳定；流式中确认生效 |
 
 编译约束：派发单元内存 8G，gradlew 一律 `flock $HOME/.cache/build-locks/taosheng-gradle.lock ./gradlew --no-daemon --max-workers=1 -Xmx2g ...`。
@@ -40,6 +40,7 @@
 
 | 事项 | 说明 |
 |---|---|
+| 网页合并 PR #23（head `12a79f5a03810a324d9012581d2ac07eb770fde5`）并关闭 #17 | PR #23 已通过 Native Codex 终审 PASS（0 P1）与本地全量 Gradle（352 JVM + 1345 Android 全绿）、`mergeStateStatus=CLEAN`；但 GitHub Actions 未触发 PR 检查（close/reopen 仍无 check-runs）导致自动 `merge_gate` 拒绝放行。推荐：由用户在 GitHub 网页直接合并 PR #23 并关闭 #17。 |
 | 发版 | 合并后不自动发版；是否发版由用户决定 |
 
 ## 六、流程摩擦记录
